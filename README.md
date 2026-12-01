@@ -110,3 +110,74 @@
 - [Java Virtual Machine Specification](https://docs.oracle.com/javase/specs/jvms/se25/html/index.html)
 - [Class-File API — документация JDK](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/package-summary.html)
 - [JEP 484 — Class-File API](https://openjdk.org/jeps/484)
+
+## Решение
+
+Консольный анализатор на Java 21 и ASM (tree API). Классы читаются из JAR как массивы байт и разбираются в `ClassNode`, в JVM они не загружаются.
+
+### Сборка и запуск
+
+Нужен JDK 21 или новее.
+
+```bash
+./gradlew build
+./gradlew run --args="src/main/resources/sample.jar reports/sample.json"
+```
+
+Или через скрипт запуска:
+
+```bash
+./gradlew installDist
+build/install/bytecode-template/bin/bytecode-template <input.jar> [output.json]
+```
+
+- `input.jar` - анализируемый JAR, обязательный аргумент;
+- `output.json` - файл JSON-отчета, по умолчанию `report.json`.
+
+Программа печатает в консоль таблицу метрик по классам и сводку по проекту, затем сохраняет тот же отчет в JSON. Коды завершения: `0` - успех, `1` - ошибка чтения JAR или записи отчета, `2` - неверные аргументы.
+
+### Метрики
+
+- глубина наследования: число суперклассов, которые есть в JAR (родитель вне JAR дает глубину 0); в отчете максимум и среднее;
+- ABC: A - `xSTORE`, B - `INVOKE*`, C - `IF*`, `IFNULL`, `IFNONNULL`, `TABLESWITCH`, `LOOKUPSWITCH`; по каждому классу и сумма по проекту;
+- переопределенные методы: совпадение имени и дескриптора с нестатическим и неприватным методом предка из JAR; generic-переопределения находятся через bridge-методы;
+- поля: все поля, объявленные в классе, включая статические и синтетические.
+
+Интерфейсы и аннотации используются только для поиска переопределений и в метрики классов не входят. `module-info.class` и `package-info.class` пропускаются.
+
+### Формат отчета
+
+```json
+{
+  "summary": {
+    "classCount": 8,
+    "maxInheritanceDepth": 1,
+    "avgInheritanceDepth": 0.625,
+    "abc": { "assignments": 6, "branches": 35, "conditions": 7, "value": 36.193922141707716 },
+    "avgOverriddenMethods": 0.75,
+    "avgFields": 0.875
+  },
+  "classes": [
+    {
+      "name": "P1",
+      "inheritanceDepth": 1,
+      "abc": { "assignments": 0, "branches": 3, "conditions": 0, "value": 3.0 },
+      "overriddenMethods": 1,
+      "fields": 1
+    }
+  ]
+}
+```
+
+Отчеты по примерам: [reports/sample.json](reports/sample.json), [reports/fescar.json](reports/fescar.json), [reports/guava.json](reports/guava.json).
+
+### Структура
+
+| Класс | Назначение |
+|---|---|
+| `Main` | аргументы командной строки, вывод в консоль, запись JSON, обработка ошибок |
+| `JarReader` | чтение `.class`-файлов из JAR в `ClassNode` |
+| `MetricsCalculator` | вычисление метрик |
+| `Report` | модель отчета (records), сериализуется в JSON через Gson |
+
+Тесты (`./gradlew test`) лежат в `src/test/java/org/example/analyzer`: правила метрик проверяются на небольших классах-фикстурах, итоговые значения на `sample.jar` сверяются с исходником `sample.kt`.
